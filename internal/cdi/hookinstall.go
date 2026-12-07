@@ -25,9 +25,10 @@ const DefaultLdconfigDir = "/var/run/cxi/bin"
 // InstallHook copies a file from srcPath (baked into the driver's own
 // container image) to destPath, a host path reachable by the container
 // runtime. It installs cxi-cdi-hook itself, as well as the ldconfig binary
-// and its dynamic linker/libc it execs — CDI createContainer hooks run in
-// the runtime's (host) namespace, not the container's, so all of them must
-// live on the host filesystem rather than inside any container image — the
+// and its dynamic linker/libc it execs — a CDI createContainer hook's path
+// resolves in the runtime's (host) view of the filesystem, and it runs
+// before the container pivots into its rootfs, so all of them must live on
+// the host filesystem rather than inside any container image — the
 // same constraint that requires nvidia-container-toolkit to install
 // nvidia-cdi-hook onto the host instead of shipping it in application
 // images. cmd/cxi-dra-driver reuses it for the optional slingshot-cni host

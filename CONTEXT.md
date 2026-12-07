@@ -18,7 +18,7 @@ This repository implements the **CXI DRA driver** — a Kubernetes Dynamic Resou
 .
 ├── cmd/
 │   ├── cxi-dra-driver/     Driver daemon entry point (flags, subsystem wiring)
-│   ├── cxi-cdi-hook/       Standalone host-installed OCI createContainer hook (ldconfig refresh)
+│   ├── cxi-cdi-hook/       Standalone host-installed OCI createContainer hook (namespace-isolated ldconfig refresh)
 │   └── slingshot-cni/      Standalone host CNI plugin binary (CGO-free); logic in internal/cni
 ├── internal/
 │   ├── cxi/                Hardware layer: device discovery, capacity, HSN pairing, service CRUD (cxi/mock/stub build modes)

@@ -13,6 +13,18 @@
 // self-contained ldconfig cxi-dra-driver installs alongside this hook (see
 // internal/cdi.DefaultLdconfigDir), via that ldconfig's own dynamic linker,
 // so this never depends on anything pre-installed on the node.
+//
+// The hook runs as host root against an untrusted image, so ldconfig is
+// never pointed at the rootfs directly. createContainer hooks run after the
+// container's mounts exist but before pivot_root, when the rootfs's /proc is
+// a live procfs whose /proc/1/root (the not-yet-pivoted runtime init) is a
+// magic link to the host root that chroot(2) does not stop; a symlink in the
+// image through it would let ldconfig read or write host files. Stage 1
+// therefore re-executes the hook into private mount and PID namespaces with
+// an empty environment, and stage 2 (see isolate_linux.go) detaches every
+// mount below the rootfs except the library binds, pivot_roots into a tmpfs
+// holding only the rootfs and the ldconfig runtime, drops capabilities and
+// only then execs "ldconfig -X -r".
 package main
 
 import (
@@ -21,11 +33,14 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 
 	"github.com/HewlettPackard/cxi-dra-driver/internal/cdi"
 )
+
+// stage2Command is the internal subcommand stage 1 re-executes itself with
+// inside the new namespaces. It is not part of the hook's interface.
+const stage2Command = "update-ldcache-stage2"
 
 // ociState is the subset of the OCI runtime state JSON (delivered on stdin to
 // createContainer hooks, per the OCI runtime spec) needed to locate the
@@ -44,38 +59,70 @@ type ociConfig struct {
 }
 
 func main() {
-	if len(os.Args) < 2 || os.Args[1] != "update-ldcache" {
-		fmt.Fprintln(os.Stderr, "usage: cxi-cdi-hook update-ldcache --folder DIR [--folder DIR...]")
-		os.Exit(1)
+	if len(os.Args) < 2 {
+		usage()
 	}
-
-	var folders folderFlag
-	fs := flag.NewFlagSet("update-ldcache", flag.ExitOnError)
-	fs.Var(&folders, "folder", "directory to add to the container's ldconfig cache (repeatable)")
-	ldconfigDir := fs.String("ldconfig-dir", cdi.DefaultLdconfigDir,
-		"Host directory containing the ldconfig binary installed alongside this hook, plus its dynamic linker and libc")
-	if err := fs.Parse(os.Args[2:]); err != nil {
-		os.Exit(1)
-	}
-	if len(folders) == 0 {
-		fmt.Fprintln(os.Stderr, "cxi-cdi-hook: at least one --folder is required")
-		os.Exit(1)
-	}
-
-	if err := updateLdcache(os.Stdin, *ldconfigDir, folders); err != nil {
-		fmt.Fprintf(os.Stderr, "cxi-cdi-hook: %v\n", err)
-		os.Exit(1)
+	switch os.Args[1] {
+	case "update-ldcache":
+		ldconfigDir, folders, _ := parseLdcacheFlags("update-ldcache", os.Args[2:], false)
+		if err := updateLdcache(os.Stdin, ldconfigDir, folders); err != nil {
+			fmt.Fprintf(os.Stderr, "cxi-cdi-hook: %v\n", err)
+			os.Exit(1)
+		}
+	case stage2Command:
+		ldconfigDir, folders, rootPath := parseLdcacheFlags(stage2Command, os.Args[2:], true)
+		if err := runIsolatedLdconfig(rootPath, ldconfigDir, folders); err != nil {
+			fmt.Fprintf(os.Stderr, "cxi-cdi-hook (stage 2): %v\n", err)
+			os.Exit(1)
+		}
+	default:
+		usage()
 	}
 }
 
-// updateLdcache reads the OCI runtime state from stdin, resolves the
-// container's rootfs, and runs the ldconfig installed at ldconfigDir against
-// it so it rebuilds /etc/ld.so.cache inside the container including the given
-// folders. ldconfig is invoked through its own dynamic linker (also installed
-// at ldconfigDir) with an explicit --library-path, so it resolves libc
-// entirely from ldconfigDir rather than the node's own library layout - the
-// same trick this repo's own Dockerfile uses to run cxi-dra-driver itself
-// without depending on the runtime environment's glibc.
+func usage() {
+	fmt.Fprintln(os.Stderr, "usage: cxi-cdi-hook update-ldcache --folder DIR [--folder DIR...]")
+	os.Exit(1)
+}
+
+// parseLdcacheFlags parses the flags shared by both stages; --rootfs is only
+// accepted (and required) by stage 2.
+func parseLdcacheFlags(name string, args []string, withRootfs bool) (ldconfigDir string, folders []string, rootPath string) {
+	var fl folderFlag
+	fs := flag.NewFlagSet(name, flag.ExitOnError)
+	fs.Var(&fl, "folder", "directory to add to the container's ldconfig cache (repeatable)")
+	dir := fs.String("ldconfig-dir", cdi.DefaultLdconfigDir,
+		"Host directory containing the ldconfig binary installed alongside this hook, plus its dynamic linker and libc")
+	var root *string
+	if withRootfs {
+		root = fs.String("rootfs", "", "container rootfs path (internal)")
+	}
+	if err := fs.Parse(args); err != nil {
+		os.Exit(1)
+	}
+	if len(fl) == 0 {
+		fmt.Fprintln(os.Stderr, "cxi-cdi-hook: at least one --folder is required")
+		os.Exit(1)
+	}
+	if withRootfs {
+		if *root == "" {
+			fmt.Fprintln(os.Stderr, "cxi-cdi-hook: --rootfs is required")
+			os.Exit(1)
+		}
+		rootPath = *root
+	}
+	return *dir, fl, rootPath
+}
+
+// updateLdcache is stage 1. It reads the OCI runtime state from stdin,
+// resolves the container's rootfs, checks the ldconfig runtime is installed
+// at ldconfigDir, and hands over to the isolated stage 2, which rebuilds
+// /etc/ld.so.cache inside the rootfs including the given folders. ldconfig
+// is ultimately invoked through its own dynamic linker (also installed at
+// ldconfigDir) with an explicit --library-path, so it resolves libc entirely
+// from ldconfigDir rather than the node's own library layout - the same
+// trick this repo's own Dockerfile uses to run cxi-dra-driver itself without
+// depending on the runtime environment's glibc.
 func updateLdcache(stdin *os.File, ldconfigDir string, folders []string) error {
 	var state ociState
 	if err := json.NewDecoder(stdin).Decode(&state); err != nil {
@@ -87,25 +134,11 @@ func updateLdcache(stdin *os.File, ldconfigDir string, folders []string) error {
 		return err
 	}
 
-	interp, ldconfigBin, err := resolveLdconfig(ldconfigDir)
-	if err != nil {
+	if _, _, err := resolveLdconfig(ldconfigDir); err != nil {
 		return err
 	}
 
-	var cmd *exec.Cmd
-	if isStaticELF(ldconfigBin) {
-		// A static ldconfig has no PT_INTERP, so running it through ld.so fails.
-		cmd = exec.Command(ldconfigBin, append([]string{"-r", rootPath}, folders...)...)
-	} else {
-		args := append([]string{"--library-path", ldconfigDir, ldconfigBin, "-r", rootPath}, folders...)
-		cmd = exec.Command(interp, args...)
-	}
-	cmd.Stdout = os.Stderr
-	cmd.Stderr = os.Stderr
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("%v: %w", cmd.Args, err)
-	}
-	return nil
+	return reexecIsolated(rootPath, ldconfigDir, folders)
 }
 
 // isStaticELF reports whether path is an ELF executable with no dynamic

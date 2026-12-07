@@ -27,10 +27,12 @@ const EnvHostDir = "/host/env"
 var legacyProfileSpecs = []string{"nccl", "aws-ofi-nccl"}
 
 // LdcacheConfig controls the createContainer hook that refreshes the
-// container's ld.so.cache. cxi-cdi-hook writes the folders to
-// /etc/ld.so.conf.d/00-cxi-*.conf, so they are searched ahead of the image's
-// own ld.so.conf.d entries. It does not touch LD_LIBRARY_PATH, which the
-// loader consults first. The hook and ldconfig host paths are driver flags
+// container's ld.so.cache. cxi-cdi-hook passes the folders to ldconfig as
+// extra directories, which ldconfig indexes ahead of the image's own
+// ld.so.conf entries; nothing is written to /etc/ld.so.conf.d. It does not
+// touch LD_LIBRARY_PATH, which the loader consults first. ldconfig runs in
+// an isolated mount/PID namespace with reduced capabilities (see
+// cmd/cxi-cdi-hook). The hook and ldconfig host paths are driver flags
 // (see CDIEnvConfig.HookPath), not part of this file.
 type LdcacheConfig struct {
 	// Enabled defaults to true when omitted.

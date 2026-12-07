@@ -13,7 +13,7 @@ Related repository: **cxi-dra-integration-tests** exercises this driver end-to-e
 | Path | Role |
 |------|------|
 | `cmd/cxi-dra-driver/` | Driver daemon entry point — flags, wiring of all subsystems |
-| `cmd/cxi-cdi-hook/` | Standalone OCI createContainer hook binary, installed on hosts; refreshes the ldconfig cache |
+| `cmd/cxi-cdi-hook/` | Standalone OCI createContainer hook binary, installed on hosts; refreshes the ldconfig cache by running `ldconfig -X -r` in private mount/PID namespaces (no procfs reachable, tmpfs root, reduced capabilities, empty env) |
 | `cmd/slingshot-cni/` | Host CNI plugin binary (CGO-free, `make build-cni`), bundled in the driver image and optionally installed onto nodes by the driver (`--cni-install-dir`); exec'd by containerd/Multus; thin wrapper over `internal/cni` |
 | `internal/cxi/` | Hardware abstraction: device discovery, capacity, HSN pairing, CXI service CRUD (three build modes: `cxi` CGO, mock, stub) — see [internal/cxi/README.md](../internal/cxi/README.md) |
 | `internal/driver/` | Core DRA plugin: `ClaimBinder`, consumable-capacity model + static `ResourceSlice` publishing, `Prepare`/`UnprepareResourceClaims`, namespace VNI allocator, orphan-service reaper, CNI hint-file writer — see [internal/driver/README.md](../internal/driver/README.md) |
