@@ -31,6 +31,8 @@ jobs:
     runs-on: ['${{ needs.create-runner.outputs.runner_name }}', 'ignore']
     steps:
       - name: Check out main
+        # Keep at v4: the github.hpe.com actions mirror has no actions/checkout
+        # newer than v4. Do not accept Dependabot bumps until the mirror adds it.
         uses: actions/checkout@v4
         with:
           ref: main
