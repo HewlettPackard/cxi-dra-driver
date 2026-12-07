@@ -42,7 +42,7 @@ jobs:
       - name: Checkout
         # Keep at v4: the github.hpe.com actions mirror has no actions/checkout
         # newer than v4. Do not accept Dependabot bumps until the mirror adds it.
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
 
