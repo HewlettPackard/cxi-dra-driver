@@ -35,7 +35,7 @@ This repository implements the **CXI DRA driver** — a Kubernetes Dynamic Resou
 │   └── cni/                    cni-plugin.md (slingshot-cni architecture + command reference), cnidra-cni-hint-contract.md (driver→CNI hint-file contract)
 ├── dra-architecture.d2.txt, dra-current-state.d2, dra-sequences.d2   Component + sequence diagrams
 ├── ARCHITECTURE.md          Consolidated component map and data-flow reference
-├── Dockerfile / Dockerfile.mock   Production image (self-contained multi-stage, multi-arch; builds libcxi, the driver, cxi-cdi-hook and slingshot-cni, bundles an ldconfig runtime) and the no-hardware mock image for kind
+├── Dockerfile / Dockerfile.mock   Production image (self-contained multi-stage, multi-arch; builds libcxi, the driver, cxi-cdi-hook and slingshot-cni, bundles an ldconfig runtime; distroless `cc-debian12` runtime, no shell) and the no-hardware mock image for kind
 └── Makefile                  build / build-mock / build-hook / build-cni / vet / image / image-mock / push / deploy / kind-load targets
 ```
 
@@ -74,6 +74,7 @@ PF calls without options retain their existing behavior.
 - **Do not** let the `Dockerfile`'s libcxi pins (`CASSINI_HEADERS_REF`, `CXI_DRIVER_REF`, `LIBCXI_REF`) drift from the SHS release on the nodes — a userspace/kernel skew surfaces at runtime as `cxil_*` errors, not at build time.
 - **Do not** reintroduce `avail_*` CEL selectors, per-namespace device occupancy, or a periodic `ResourceSlice` republish — capacity is consumable and static; the scheduler accounts for it and `ClaimBinder` is only the live-hardware safety net.
 - **Do not** add NCCL/aws-ofi-nccl CDI profiles back — k8s-modules injects them; the shared `env` spec is always attached to every device.
+- **Do not** move the production runtime image to a musl base (Alpine) or add a shell/`ldconfig` dependency to it — it is distroless `cc-debian12` (glibc): the driver is CGO-linked against libcxi and the bundled `/ldconfig-runtime` is glibc's. Anything the final stage needs is staged in the `runtime-files` build stage, and libcxi is found via `LD_LIBRARY_PATH=/usr/lib64`.
 - **Do not** put `hsn_iface` on a parent device — that attribute promises "the netdev your pod gets", which a parent (spanning several VF netdevs) cannot promise; only PF devices publish it. VF mode names the pod interface after the chosen VF's `cxiN` via the hint's `ifname`.
 - **Do not** publish VFs as devices on the current model — consumable capacity is strictly per device, so a budget shared by several VF devices cannot be expressed. The parent is the device and `vfs` keeps VFs exclusive; publishing VFs against a shared parent counter is the planned KEP-5941 follow-up, and the published/programmable split (`internal/driver/views.go`, `resourceslice.go`) keeps that flip local.
 - **Do not** key budget, pending grants or capacity accounting by VF — the shared budget is the parent's, and the allocated device name (the parent) is already the key the scheduler, pending map and `ClaimBinder` use. Only NRI/reaper service state is keyed (VF name, svc ID), because service IDs are local to each VF.

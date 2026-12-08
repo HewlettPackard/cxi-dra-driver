@@ -24,6 +24,7 @@ Domain model and rationale: [CONTEXT.md](../../CONTEXT.md). Term definitions: th
 
 - Do not build the real (`tags cxi`) binary without libcxi headers; use `make build-mock`, or `make image`, which builds libcxi from pinned SHS sources.
 - Do not let the `Dockerfile` libcxi pins (`CASSINI_HEADERS_REF`, `CXI_DRIVER_REF`, `LIBCXI_REF`) drift from the SHS release on the nodes; skew shows up at runtime as `cxil_*` errors, not at build time.
+- Do not move the production runtime image to a musl base (Alpine) or add a shell/`ldconfig` dependency to it; it is distroless `cc-debian12` (glibc), and anything it needs is staged in the `runtime-files` build stage.
 - Do not reintroduce `avail_*`/`capacity_*`/`active_namespaces` attributes, per-namespace device occupancy, the occupancy reconciler, or periodic `ResourceSlice` republishing; SHS 14.0.1 lifted the one-namespace-per-device constraint.
 - Do not add NCCL/aws-ofi-nccl CDI profiles back; k8s-modules injects them. The shared `env` spec is always attached to every device.
 - Do not hand-roll a VNI per pod or per claim.

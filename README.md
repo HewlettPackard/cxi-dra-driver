@@ -96,11 +96,22 @@ public HPE Slingshot sources in a builder stage, then compiles the driver with
 on the host's Slingshot install, so this builds on a laptop or in CI just as
 well as on a Slingshot node, for either architecture.
 
-On a machine with no Docker Hub access, redirect the base images:
+The runtime image is [distroless](https://github.com/GoogleContainerTools/distroless)
+`cc-debian12` (glibc, no shell, no package manager). It must stay glibc-based:
+the driver is a CGO binary linked against libcxi, and the bundled ldconfig
+runtime the driver installs onto nodes is glibc's. A build stage stages that
+runtime and `libnl-3` into the image; libcxi is located through
+`LD_LIBRARY_PATH=/usr/lib64`. Because there is no shell, use
+`kubectl debug -it <driver-pod> --image=<debug-image> --target=<container>`
+(an ephemeral container) instead of `kubectl exec ... sh`.
+
+On a machine with no access to the default registries, redirect the base images
+(`RUNTIME_IMAGE` must be a glibc image compatible with `GO_IMAGE`'s Debian
+release):
 
 ```bash
 make image BUILD_ARGS='--build-arg GO_IMAGE=mirror.gcr.io/library/golang:1.26-bookworm \
-                       --build-arg RUNTIME_IMAGE=mirror.gcr.io/library/debian:bookworm-slim'
+                       --build-arg RUNTIME_IMAGE=registry.example.com/distroless/cc-debian12'
 ```
 
 > **Keeping libcxi in step with the nodes.** libcxi talks to the `cxi` kernel

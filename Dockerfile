@@ -18,7 +18,7 @@
 # without Docker Hub credentials) can point them at an internal mirror, e.g.
 #   --build-arg GO_IMAGE=mirror.gcr.io/library/golang:1.26-bookworm
 ARG GO_IMAGE=golang:1.26-bookworm
-ARG RUNTIME_IMAGE=debian:bookworm-slim
+ARG RUNTIME_IMAGE=gcr.io/distroless/cc-debian12
 
 FROM ${GO_IMAGE} AS libcxi-build
 
@@ -116,16 +116,35 @@ RUN CGO_ENABLED=0 GOOS=linux go build -buildvcs=false -o /cxi-cdi-hook ./cmd/cxi
  && CGO_ENABLED=0 GOOS=linux go build -buildvcs=false -o /slingshot-cni ./cmd/slingshot-cni
 
 
+# The final image is distroless (no shell, no package manager), so everything it
+# needs is staged here, where a shell and the matching bookworm glibc exist.
+# The multiarch globs resolve to one file per architecture.
+FROM builder AS runtime-files
+
+# The driver installs this ldconfig, dynamic linker and libc onto the node at
+# startup (see internal/cdi.InstallHook) so cxi-cdi-hook never depends on the
+# node's own glibc. The arch-neutral names match the --cdi-ldconfig-*-src
+# defaults. Distroless ships no ldconfig, hence it comes from this stage.
+RUN set -eux; \
+    mkdir -p /out/ldconfig-runtime /out/usr/lib64; \
+    set -- /lib/*-linux-gnu/libc.so.6;      cp -L "$1" /out/ldconfig-runtime/libc.so.6; \
+    set -- /lib/*-linux-gnu/ld-linux-*.so.*; cp -L "$1" /out/ldconfig-runtime/ld.so; \
+    cp -L /sbin/ldconfig /out/ldconfig-runtime/ldconfig; \
+    cp -a /usr/lib/*-linux-gnu/libnl-3.so.200* /out/usr/lib64/
+
+
+# glibc-based distroless: the driver is a CGO binary linked against libcxi, and
+# the bundled ldconfig runtime is glibc's, so a musl base (Alpine) won't do. The
+# base's bookworm glibc must stay compatible with GO_IMAGE's.
 FROM ${RUNTIME_IMAGE}
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-      libnl-3-200 ca-certificates \
- && rm -rf /var/lib/apt/lists/*
-
-# /usr/lib64 is not on Debian's default search path; register it rather than
-# relocating libcxi, so the runtime layout matches the node layout too.
+# /usr/lib64 is not on the loader's default search path and there is no
+# ldconfig here to register it; libcxi stays at the node's layout and is found
+# through LD_LIBRARY_PATH instead.
 COPY --from=libcxi-build /opt/libcxi/lib64/libcxi.so.1* /usr/lib64/
-RUN echo /usr/lib64 > /etc/ld.so.conf.d/000-lib64.conf && ldconfig
+COPY --from=runtime-files /out/usr/lib64/ /usr/lib64/
+COPY --from=runtime-files /out/ldconfig-runtime/ /ldconfig-runtime/
+ENV LD_LIBRARY_PATH=/usr/lib64
 
 # Binary stays at / to match the explicit `command: [/cxi-dra-driver]` in
 # deploy/kubernetes/daemonset.yaml and the Helm chart's workload.yaml, which
@@ -133,15 +152,5 @@ RUN echo /usr/lib64 > /etc/ld.so.conf.d/000-lib64.conf && ldconfig
 COPY --from=builder /cxi-dra-driver /cxi-dra-driver
 COPY --from=builder /cxi-cdi-hook /cxi-cdi-hook
 COPY --from=builder /slingshot-cni /slingshot-cni
-
-# The driver installs this ldconfig, dynamic linker and libc onto the node at
-# startup (see internal/cdi.InstallHook) so cxi-cdi-hook never depends on the
-# node's own glibc. The multiarch globs resolve to one file per architecture;
-# the arch-neutral names match the --cdi-ldconfig-*-src defaults.
-RUN set -eux; \
-    mkdir -p /ldconfig-runtime; \
-    set -- /lib/*-linux-gnu/libc.so.6;      cp -L "$1" /ldconfig-runtime/libc.so.6; \
-    set -- /lib/*-linux-gnu/ld-linux-*.so.*; cp -L "$1" /ldconfig-runtime/ld.so; \
-    cp -L /sbin/ldconfig /ldconfig-runtime/ldconfig
 
 ENTRYPOINT ["/cxi-dra-driver"]

@@ -38,7 +38,7 @@ make build-hook    # cxi-cdi-hook is always CGO-free regardless of driver build 
 make build-cni     # slingshot-cni is always CGO-free; honours GOARCH (the image builds it itself)
 make vet           # go vet ./...
 make lint          # golangci-lint at the version pinned in the Makefile, against the Linux build on any host
-make image         # production container build: self-contained multi-stage Dockerfile (builds libcxi from pinned SHS sources, driver, cxi-cdi-hook, slingshot-cni; Debian runtime; amd64/arm64)
+make image         # production container build: self-contained multi-stage Dockerfile (builds libcxi from pinned SHS sources, driver, cxi-cdi-hook, slingshot-cni; distroless `cc-debian12` glibc runtime, no shell; amd64/arm64)
 make image-mock    # no-hardware image from Dockerfile.mock (used by make kind-load / deploy/kind/setup.sh)
 ```
 
@@ -55,6 +55,7 @@ CI spans two GitHub instances that share `main`. On the internal mirror (`github
 
 - **Do not** build the real (`tags cxi`) binary anywhere without libcxi headers — it links against `libcxi.so` via CGO. Use `build-mock` elsewhere, or `make image`, which builds libcxi itself.
 - **Do not** let the `Dockerfile`'s libcxi pins (`CASSINI_HEADERS_REF`, `CXI_DRIVER_REF`, `LIBCXI_REF`) drift from the SHS release on the nodes — a userspace/kernel skew surfaces at runtime as `cxil_*` errors, not at build time; nothing needs staging in `bin/` before `make image`.
+- **Do not** move the production runtime image to a musl base (Alpine) or add a shell/`ldconfig` dependency to it — it is distroless `cc-debian12` (glibc); stage anything the final image needs in the `runtime-files` build stage.
 - **Do not** reintroduce `avail_*`/`capacity_*` attributes, per-namespace device occupancy, or periodic `ResourceSlice` republishing — the slice is static with consumable capacity, and SHS 14.0.1 lifted the one-namespace-per-device constraint.
 - **Do not** add NCCL/aws-ofi-nccl CDI profiles back — they are injected by k8s-modules; the shared `env` spec is always attached to every device.
 - **Do not** assume `le_pools: 0` / `tle_pools: 0` means "no capacity" — it maps the service to a shared default kernel pool on a best-effort basis, not "unavailable" (see README § Resource field reference).

@@ -8,7 +8,7 @@ CONTAINER_CLI ?= $(shell command -v docker 2>/dev/null || command -v podman-hpc 
 # base images at an internal mirror on air-gapped sites, or on a machine
 # without Docker Hub credentials:
 #   make image BUILD_ARGS='--build-arg GO_IMAGE=mirror.gcr.io/library/golang:1.26-bookworm \
-#                          --build-arg RUNTIME_IMAGE=mirror.gcr.io/library/debian:bookworm-slim'
+#                          --build-arg RUNTIME_IMAGE=registry.example.com/distroless/cc-debian12'
 BUILD_ARGS ?=
 
 BINARY      = cxi-dra-driver
